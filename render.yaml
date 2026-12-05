@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: kittyclub
+    runtime: node
+    plan: starter
+    rootDir: worker
+    buildCommand: npm install --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: MAIN_ASSET
+        sync: false
+      - key: MAIN_POOL
+        sync: false
+      - key: KC_SECRET
+        sync: false
+      - key: KC_WHITELIST
+        sync: false
+      - key: DISCORD_WEBHOOK
+        sync: false

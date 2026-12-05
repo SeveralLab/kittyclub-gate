@@ -1,0 +1,24 @@
+name = "evil"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+
+workers_dev = false
+preview_urls = false
+
+# Custom domain so the public endpoint never shows the account subdomain.
+routes = [{ pattern = "evil.sylvelabs.com", custom_domain = true }]
+
+# Non-secret config only. Asset ids, pools and the webhook go in secrets:
+#   wrangler secret put MAIN_ASSET
+#   wrangler secret put MAIN_POOL
+#   wrangler secret put KC_SECRET
+#   wrangler secret put DISCORD_WEBHOOK
+
+# Optional. Bind a KV namespace for webhook dedupe that survives isolate recycling.
+# Without it, dedupe falls back to per-isolate memory (still fine for a single job).
+# [[kv_namespaces]]
+# binding = "KC_KV"
+# id = "<your-kv-namespace-id>"
+
+[observability]
+enabled = true

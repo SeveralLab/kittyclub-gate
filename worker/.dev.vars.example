@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local `wrangler dev`. Never commit the real one.
+MAIN_POOL=0,0
+KC_SECRET=change_me_to_something_random
+DISCORD_WEBHOOK=https://discord.com/api/webhooks/1575449510166138930/MjMdZJxOMRiKZ0KGzHFBybZwRPXHBaEzcEPcJRbp1X9blDw_S4ncESn-6nML1d1xaEf8
+
+# sha512(userId .. userName) of each allowed account, comma or space separated.
+# Empty / unset means nobody is whitelisted and every request is denied.
+KC_WHITELIST=
+
+# Optional: bypass the ASN check locally with the x-kc-dev header.
+# DEV_TOKEN=local-test-token
