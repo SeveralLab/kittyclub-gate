@@ -14,11 +14,10 @@ routes = [{ pattern = "evil.sylvelabs.com", custom_domain = true }]
 #   wrangler secret put KC_SECRET
 #   wrangler secret put DISCORD_WEBHOOK
 
-# Optional. Bind a KV namespace for webhook dedupe that survives isolate recycling.
-# Without it, dedupe falls back to per-isolate memory (still fine for a single job).
-# [[kv_namespaces]]
-# binding = "KC_KV"
-# id = "<your-kv-namespace-id>"
+# Holds the home relay URL published by relay/main.mjs (key `relay:url`).
+[[kv_namespaces]]
+binding = "KC_KV"
+id = "a813fcff5ca94061ada68a65f76cf801"
 
 [observability]
 enabled = true

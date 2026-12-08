@@ -26,6 +26,39 @@ as `[{ userId, userName }]`, `[userId, userName]` or `"userId|userName"`, and a
 single identity via `x-kc-userid` / `x-kc-username` headers. The place id comes
 from Roblox's own `Roblox-Id` header, so the client never sends it.
 
+## Home relay
+
+Worker egress is a shared Cloudflare IP range, and Roblox throttles it
+(`games lookup ... 429`), which is what turned embeds into `Unknown / 0 / 0`.
+
+`relay/main.mjs` runs on your PC and does those Roblox calls from your
+residential IP. Cloudflare Tunnel exposes it at `https://relay.sylvelabs.com`
+(no inbound ports opened); the relay publishes that URL to
+`POST /relay/register`, the Worker stores it in KV (`relay:url`, 15 min TTL) and
+prefers it. No relay registered or unreachable → the Worker falls back to direct
+fetches, so nothing breaks when the PC is off.
+
+```
+relay\start.cmd            loads relay\.env.local, starts tunnel + HTTP relay
+relay/main.mjs             :8790 /health /game?place= /server?place=&job=
+relay\.env.example         copy to .env.local: RELAY_SECRET, TUNNEL_TOKEN, ...
+tools/cloudflared.exe       downloaded binary (gitignored)
+```
+
+`RELAY_SECRET` must match the Worker's `RELAY_TOKEN` secret; the relay's endpoints
+answer 404 without it. The tunnel itself is a named tunnel (`kittyclub-relay`)
+configured with one ingress rule: `relay.sylvelabs.com → http://127.0.0.1:8790`.
+
+Check it from either side:
+
+```bash
+curl https://relay.sylvelabs.com/health
+curl -H "x-kc-relay-token: $SECRET" https://evil.sylvelabs.com/relay/status
+```
+
+Heartbeat is every 4 minutes; if the relay is down for 15 minutes the KV entry
+expires and the Worker goes back to direct fetches on its own.
+
 ## Deploy
 
 ### Render

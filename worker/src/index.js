@@ -197,10 +197,17 @@ async function firstTime(env, key, ttlSeconds) {
 /* roblox game data                                                    */
 /* ------------------------------------------------------------------ */
 
-async function getGameInfo(placeId) {
+async function getGameInfo(placeId, env) {
 	const now = Date.now();
 	const cached = gameCache.get(placeId);
 	if (cached && cached.expires > now) return cached.data;
+
+	// home relay first: residential IP, no Roblox datacenter rate limits
+	const relayed = await relayGet(env, `/game?place=${encodeURIComponent(placeId)}`);
+	if (relayed?.info?.universeId) {
+		gameCache.set(placeId, { data: relayed.info, expires: now + GAME_TTL_MS });
+		return relayed.info;
+	}
 
 	const data = {
 		universeId: null,
@@ -245,7 +252,64 @@ async function getGameInfo(placeId) {
 	return data;
 }
 
-async function getServerPlayers(placeId, jobId) {
+/* ------------------------------------------------------------------ */
+/* home relay (residential egress, published over a cloudflared tunnel) */
+/* ------------------------------------------------------------------ */
+
+let relayCache = { url: null, expires: 0 };
+
+async function relayUrl(env) {
+	const now = Date.now();
+	if (relayCache.expires > now) return relayCache.url;
+
+	let url = null;
+	try {
+		const raw = await env.KC_KV?.get("relay:url");
+		if (raw) {
+			const parsed = JSON.parse(raw);
+			if (typeof parsed?.url === "string" && now - Number(parsed.ts ?? 0) < 15 * 60 * 1000) {
+				url = parsed.url;
+			}
+		}
+	} catch (err) {
+		console.error("relay url read", err?.message ?? err);
+	}
+
+	relayCache = { url, expires: now + 30_000 };
+	return url;
+}
+
+// Calls the home relay; null means "fall back to hitting Roblox directly".
+async function relayGet(env, path, timeoutMs = 4000) {
+	const base = await relayUrl(env);
+	if (!base) return null;
+
+	try {
+		const res = await fetch(base + path, {
+			headers: {
+				accept: "application/json",
+				"x-kc-relay": env.RELAY_TOKEN ?? "",
+			},
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		if (!res.ok) {
+			console.error("relay", path, res.status);
+			return null;
+		}
+		return await res.json();
+	} catch (err) {
+		console.error("relay", path, err?.message ?? err);
+		return null;
+	}
+}
+
+async function getServerPlayers(placeId, jobId, env) {
+	const relayed = await relayGet(
+		env,
+		`/server?place=${encodeURIComponent(placeId)}&job=${encodeURIComponent(jobId)}`
+	);
+	if (relayed && "playing" in relayed) return relayed.playing;
+
 	let cursor = "";
 
 	for (let page = 0; page < 3; page++) {
@@ -307,8 +371,8 @@ async function postWebhook(env, { placeId, jobId, org }) {
 	if (!(await firstTime(env, `wh:${jobId}`, DEDUPE_TTL_S))) return;
 
 	const [info, serverPlayers] = await Promise.all([
-		getGameInfo(placeId),
-		getServerPlayers(placeId, jobId).catch(() => null),
+		getGameInfo(placeId, env),
+		getServerPlayers(placeId, jobId, env).catch(() => null),
 	]);
 
 	const embed = buildEmbed({ placeId, jobId, org, info, serverPlayers });
@@ -440,6 +504,55 @@ async function handleDebug(request, env, url) {
 }
 
 /* ------------------------------------------------------------------ */
+/* home relay registration                                             */
+/* ------------------------------------------------------------------ */
+
+async function handleRelayRegister(request, env) {
+	const token = env.RELAY_TOKEN;
+	if (!token || request.headers.get("x-kc-relay-token") !== token) return deny();
+
+	let body = null;
+	try {
+		body = await request.json();
+	} catch {
+		return json(400, { error: "bad body" });
+	}
+
+	const url = String(body?.url ?? "")
+		.trim()
+		.replace(/\/+$/, "");
+
+	if (!/^https:\/\/([a-z0-9-]+\.)*(trycloudflare\.com|sylvelabs\.com)$/i.test(url)) {
+		return json(400, { error: "bad url" });
+	}
+
+	if (!env.KC_KV) return json(500, { error: "kv not bound" });
+
+	await env.KC_KV.put("relay:url", JSON.stringify({ url, ts: Date.now() }), {
+		expirationTtl: 900,
+	});
+	relayCache = { url: null, expires: 0 };
+
+	return json(200, { ok: true, url, ttl: 900 });
+}
+
+async function handleRelayStatus(request, env) {
+	const token = env.RELAY_TOKEN;
+	if (!token || request.headers.get("x-kc-relay-token") !== token) return deny();
+
+	const raw = await env.KC_KV?.get("relay:url");
+	const parsed = raw ? JSON.parse(raw) : null;
+	const url = await relayUrl(env);
+
+	return json(200, {
+		registered: parsed?.url ?? null,
+		ageSeconds: parsed ? Math.round((Date.now() - Number(parsed.ts ?? 0)) / 1000) : null,
+		active: url,
+		secretSet: Boolean(env.RELAY_TOKEN),
+	});
+}
+
+/* ------------------------------------------------------------------ */
 /* handler                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -559,6 +672,15 @@ export default {
 
 		if (pathname === "/debug") {
 			return handleDebug(request, env, new URL(request.url));
+		}
+
+		if (pathname === "/relay/register") {
+			if (request.method !== "POST") return json(405, { error: "Method not allowed" });
+			return handleRelayRegister(request, env);
+		}
+
+		if (pathname === "/relay/status") {
+			return handleRelayStatus(request, env);
 		}
 
 		if (pathname === "/" || pathname === "/health") {
